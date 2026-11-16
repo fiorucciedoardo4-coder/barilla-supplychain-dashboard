@@ -50,9 +50,8 @@ BASE = {
     "lead_time": 2, "servizio": 0.95, "intervallo": 2, "margine": 0.10,
 }
 
-# ---------------------------------------------------------
+
 # SIDEBAR: parametri modificabili
-# ---------------------------------------------------------
 st.sidebar.title("Parametri")
 
 articolo_scelto = st.sidebar.selectbox("Articolo", options=list(ARTICOLI.keys()))
@@ -73,9 +72,8 @@ servizio = st.sidebar.slider("Livello di servizio", 0.80, 0.99, BASE["servizio"]
 intervallo = st.sidebar.slider("Intervallo tra due ordini (settimane)", 1, 8, BASE["intervallo"])
 margine = st.sidebar.slider("Capacità produttiva oltre la domanda media (%)", 0, 50, int(BASE["margine"] * 100), 5) / 100
 
-# ---------------------------------------------------------
+
 # CALCOLI
-# ---------------------------------------------------------
 df = carica_dati(variabilita, pendenza_trend, ampiezza_stag)
 serie = df[articolo_scelto]
 ris = analizza_articolo(serie, tipo, finestra_sma, alpha_ses, lead_time,
@@ -92,9 +90,8 @@ st.caption("Project work - dati settimanali generati per quattro articoli ispira
 
 tab1, tab2, tab3 = st.tabs(["Previsioni", "Scorte", "Riepilogo articoli"])
 
-# ---------------------------------------------------------
-# TAB 1: previsioni e accuratezza
-# ---------------------------------------------------------
+
+# TABELLA  1: previsioni e accuratezza
 with tab1:
     st.subheader(articolo_scelto)
 
@@ -130,9 +127,9 @@ with tab1:
     ax.legend()
     st.pyplot(fig)
 
-# ---------------------------------------------------------
+
 # TAB 2: scorte
-# ---------------------------------------------------------
+
 with tab2:
     st.subheader(f"Scorte per {articolo_scelto}")
     scorte = ris["scorte"]
@@ -176,9 +173,8 @@ with tab2:
         "che supera la capacità produttiva, da produrre prima del picco"
     )
 
-# ---------------------------------------------------------
+
 # TAB 3: metodo migliore per ogni articolo
-# ---------------------------------------------------------
 with tab3:
     st.subheader("Metodo più adatto per ogni articolo")
     righe = []

@@ -4,8 +4,6 @@ from statistics import NormalDist
 
 
 # Nomi degli articoli e tipo di andamento della domanda.
-# I nomi sono ispirati alla gamma Barilla, ma i dati sono generati
-# (la traccia del project work lo consente).
 ARTICOLI = {
     "Spaghetti n.5 (Stazionario)": "Stazionario",
     "Pasta Proteica (Trend)": "Trend",
@@ -13,15 +11,13 @@ ARTICOLI = {
     "Torte e prodotti da forno (Erratico)": "Erratico",
 }
 
-# Unita' di misura usata in tutto il progetto
+# Unita' di misura dei prodotti 
 UNITA = "colli"
 
-# Le prime settimane non hanno ancora una previsione SMA (serve una finestra
-# piena), quindi gli errori si calcolano da qui in poi per entrambi i metodi.
-# 12 e' la finestra SMA massima che si puo' scegliere nella dashboard.
+#settiman escliuse poihe non hanno ancora previsioni (per il calcolo delle metriche)
 SETTIMANE_ESCLUSE = 12
 
-
+#creazione dei dati sintetici
 def genera_dati(variabilita=1.0, pendenza_trend=8, ampiezza_stag=250, settimane=156):
     # seed fisso: stessi parametri -> stessi dati (riproducibilita')
     np.random.seed(42)
@@ -59,10 +55,9 @@ def genera_dati(variabilita=1.0, pendenza_trend=8, ampiezza_stag=250, settimane=
     return df
 
 
-# Media mobile semplice: come la sliding window vista a lezione, ma la
-# finestra contiene solo le n settimane PRECEDENTI (non si puo' usare il futuro).
-# La lista restituita ha un elemento in piu' della serie: l'ultimo valore
-# e' la previsione per la settimana successiva all'ultima osservata.
+# Media mobile semplice
+# La lista restituita ha un elemento in piu' della serie--> l'ultimo valore
+# previsione per la settimana successiva all'ultima osservata.
 def media_mobile(serie, n):
     valori = list(serie)
     previsioni = [np.nan] * (len(valori) + 1)
@@ -76,7 +71,7 @@ def media_mobile(serie, n):
 
 # Attenuazione esponenziale semplice (SES):
 # previsione(t) = alpha * domanda(t-1) + (1 - alpha) * previsione(t-1)
-# Come valore iniziale si usa la prima domanda osservata.
+# valore iniziale-> domanda osservata.
 def attenuazione_esponenziale(serie, alpha):
     valori = list(serie)
     previsioni = [np.nan] * (len(valori) + 1)
@@ -93,25 +88,22 @@ def calcola_previsioni(serie, finestra_sma=4, alpha_ses=0.3):
 
 
 def calcola_metriche(reale, previsto):
-    # stesse settimane per tutti i metodi, cosi' il confronto e' corretto
     y_true = np.array(reale)[SETTIMANE_ESCLUSE:]
     y_pred = np.array(previsto[:len(reale)])[SETTIMANE_ESCLUSE:]
     errori = y_true - y_pred
 
     mae = np.mean(np.abs(errori))
     rmse = np.sqrt(np.mean(errori ** 2))
-    # Il MAPE non si usa: con l'articolo erratico la domanda vale spesso 0
-    # e la divisione per zero lo rende privo di significato. Si rapporta
-    # invece il MAE alla domanda media (errore % sulla domanda media).
+    # Il MAPE non si usa
+    # con l'articolo erratico la domanda vale spesso 0
+    # divisione per zero lo rende privo di significato.
+    # Rapporto il MAE alla domanda media (errore % sulla domanda media).
     mae_perc = mae / np.mean(y_true) * 100
 
     return mae, rmse, mae_perc
 
 
-# Criterio di scelta: il metodo con RMSE piu' basso.
-# L'RMSE e' anche la stima della deviazione standard dell'errore di
-# previsione usata per la scorta di sicurezza, quindi il metodo scelto
-# e' quello che richiede meno scorta di sicurezza.
+# Criterio di scelta--> il metodo con RMSE piu' basso -->quello che richiede meno scorta di sicurezza.
 def scegli_metodo(rmse_sma, rmse_ses):
     if rmse_ses < rmse_sma:
         return "SES"
@@ -122,27 +114,24 @@ def scegli_metodo(rmse_sma, rmse_ses):
 def dimensiona_scorte(serie, tipo, previsione, rmse, lead_time_settimane=2,
                       livello_servizio=0.95, intervallo_riordino=2,
                       margine_capacita=0.10):
-    # previsione = domanda settimanale prevista (dal metodo scelto)
+    # previsione = domanda settimanale prevista
     # rmse = errore del metodo scelto
 
     # z esatto della normale standard (modulo statistics)
     z = NormalDist().inv_cdf(livello_servizio)
 
-    # Pipeline Stock: merce ordinata e in viaggio durante il lead time
+    # Pipeline Stock
     pipeline = previsione * lead_time_settimane
 
-    # Safety Stock: copre l'errore di previsione durante il lead time
+    # Safety Stock
     safety = z * rmse * np.sqrt(lead_time_settimane)
 
-    # Cycle Stock: ordino ogni "intervallo_riordino" settimane la quantita'
-    # Q = previsione * intervallo; in media a magazzino c'e' Q/2
+    # Cycle Stock
+    # Q = previsione * intervallo
     lotto = previsione * intervallo_riordino
     cycle = lotto / 2
 
-    # Anticipation Stock: solo per l'articolo stagionale (stagionalita'
-    # prevedibile). Gli stabilimenti producono al massimo la domanda media
-    # aumentata del margine; nelle settimane di picco la domanda oltre la
-    # capacita' deve essere prodotta prima e messa a scorta.
+    # Anticipation Stock: 
     # Per i picchi casuali (articolo erratico) serve la scorta di sicurezza.
     anticipation = 0
     if tipo == "Stagionale":
