@@ -91,7 +91,7 @@ st.caption("Project work - dati settimanali generati per quattro articoli ispira
 tab1, tab2, tab3 = st.tabs(["Previsioni", "Scorte", "Riepilogo articoli"])
 
 
-# TABELLA  1: previsioni e accuratezza
+# TAB 1: previsioni e accuratezza
 with tab1:
     st.subheader(articolo_scelto)
 
@@ -129,29 +129,37 @@ with tab1:
 
 
 # TAB 2: scorte
-
 with tab2:
     st.subheader(f"Scorte per {articolo_scelto}")
     scorte = ris["scorte"]
     scorte_base = ris_base["scorte"]
 
-    c1, c2, c3, c4, c5 = st.columns(5)
-    c1.metric("Pipeline", f"{scorte['Pipeline Stock']:.0f}")
-    c2.metric("Sicurezza", f"{scorte['Safety Stock']:.0f}")
-    c3.metric("Ciclica", f"{scorte['Cycle Stock']:.0f}")
-    c4.metric("Anticipata", f"{scorte['Anticipation Stock']:.0f}")
-    c5.metric("Totale", f"{scorte['Scorta Totale']:.0f}",
-              delta=f"{scorte['Scorta Totale'] - scorte_base['Scorta Totale']:.0f} rispetto allo scenario base",
-              delta_color="off")
+    # Riga 1: indicatori sintetici separati (Magazzino vs In transito)
+    m1, m2 = st.columns(2)
+    m1.metric(
+        "Giacenza Fisica Media (in magazzino)",
+        f"{scorte['Giacenza Fisica Media']:.0f}",
+        delta=f"{scorte['Giacenza Fisica Media'] - scorte_base['Giacenza Fisica Media']:.0f} rispetto allo scenario base",
+        delta_color="off"
+    )
+    m2.metric(
+        "Pipeline Stock (in transito)",
+        f"{scorte['Pipeline Stock']:.0f}",
+        delta=f"{scorte['Pipeline Stock'] - scorte_base['Pipeline Stock']:.0f} rispetto allo scenario base",
+        delta_color="off"
+    )
+
+    # Riga 2: dettaglio delle tre componenti fisiche a magazzino
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Sicurezza (Safety)", f"{scorte['Safety Stock']:.0f}")
+    c2.metric("Ciclica (Cycle)", f"{scorte['Cycle Stock']:.0f}")
+    c3.metric("Anticipata Media", f"{scorte['Anticipation Stock Media']:.0f}")
     st.caption("Valori in " + UNITA + ".")
 
-    # confronto scenario base / scenario attuale
-    componenti = ["Pipeline Stock", "Safety Stock", "Cycle Stock", "Anticipation Stock"]
-    valori_base = []
-    valori_attuali = []
-    for c in componenti:
-        valori_base.append(scorte_base[c])
-        valori_attuali.append(scorte[c])
+    # Grafico a barre delle componenti (mantenendo la distinzione)
+    componenti = ["Safety Stock", "Cycle Stock", "Anticipation Stock Media", "Pipeline Stock"]
+    valori_base = [scorte_base[c] for c in componenti]
+    valori_attuali = [scorte[c] for c in componenti]
 
     posizioni = range(len(componenti))
     larghezza = 0.4
@@ -161,17 +169,41 @@ with tab2:
     ax2.set_xticks(list(posizioni))
     ax2.set_xticklabels(componenti)
     ax2.set_ylabel("Quantità (" + UNITA + ")")
-    ax2.set_title("Composizione delle scorte")
+    ax2.set_title("Componenti di scorta a magazzino e in transito")
     ax2.legend()
     st.pyplot(fig2)
 
     st.markdown(
-        "- **Pipeline** = previsione settimanale × lead time\n"
+        "- **Giacenza Fisica Media** = Ciclica + Sicurezza + Anticipata Media (merce presente in magazzino)\n"
+        "- **Pipeline Stock** = previsione settimanale × lead time (merce in viaggio, separata dal magazzino)\n"
         "- **Sicurezza** = z × RMSE del metodo scelto × √lead time\n"
         "- **Ciclica** = lotto / 2, con lotto = previsione × intervallo tra due ordini\n"
-        "- **Anticipata** = solo per l'articolo stagionale: domanda del profilo stagionale "
-        "che supera la capacità produttiva, da produrre prima del picco"
+        "- **Anticipata Media** = media annua sulle 52 settimane della scorta accumulata prima del picco stagionale"
     )
+
+    # Grafico settimanale della scorta anticipata (solo per l'articolo Stagionale)
+    if tipo == "Stagionale":
+        st.subheader("Dinamica settimanale della scorta anticipata (52 settimane)")
+        settimane_anno = list(range(1, 53))
+        fig3, (ax_top, ax_bot) = plt.subplots(2, 1, figsize=(9, 6), sharex=True)
+
+        # Pannello superiore: giacenza anticipata a magazzino
+        ax_top.fill_between(settimane_anno, scorte["Anticipation Settimanale"], color="tab:blue", alpha=0.25)
+        ax_top.plot(settimane_anno, scorte["Anticipation Settimanale"], color="tab:blue", linewidth=2, label="Scorta anticipata in magazzino")
+        ax_top.axhline(scorte["Anticipation Stock Media"], color="tab:orange", linestyle="--", label=f"Media annua ({scorte['Anticipation Stock Media']:.0f} {UNITA})")
+        ax_top.set_ylabel("Scorta (" + UNITA + ")")
+        ax_top.set_title("Accumulo e consumo della scorta anticipata lungo l'anno")
+        ax_top.legend()
+
+        # Pannello inferiore: domanda stagionale vs capacità produttiva
+        ax_bot.plot(settimane_anno, scorte["Profilo Stagionale"], color="black", label="Domanda media settimanale")
+        ax_bot.axhline(scorte["Capacita Settimanale"], color="tab:red", linestyle="--", label=f"Capacità produttiva ({scorte['Capacita Settimanale']:.0f} {UNITA})")
+        ax_bot.set_xlabel("Settimana dell'anno (1 = Gennaio, ~28 = Picco Luglio)")
+        ax_bot.set_ylabel("Domanda (" + UNITA + ")")
+        ax_bot.legend()
+
+        plt.tight_layout()
+        st.pyplot(fig3)
 
 
 # TAB 3: metodo migliore per ogni articolo
@@ -186,7 +218,8 @@ with tab3:
             "RMSE SMA": round(r["metriche_sma"][1], 1),
             "RMSE SES": round(r["metriche_ses"][1], 1),
             "Metodo scelto": r["metodo"],
-            "Scorta totale (" + UNITA + ")": round(r["scorte"]["Scorta Totale"]),
+            "Giacenza fisica media (" + UNITA + ")": round(r["scorte"]["Giacenza Fisica Media"]),
+            "Pipeline (" + UNITA + ")": round(r["scorte"]["Pipeline Stock"]),
         })
     st.dataframe(pd.DataFrame(righe), hide_index=True)
     st.caption("Calcolato con i parametri impostati nella barra laterale.")

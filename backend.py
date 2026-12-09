@@ -11,13 +11,14 @@ ARTICOLI = {
     "Torte e prodotti da forno (Erratico)": "Erratico",
 }
 
-# Unita' di misura dei prodotti 
+# Unita' di misura dei prodotti
 UNITA = "colli"
 
-#settiman escliuse poihe non hanno ancora previsioni (per il calcolo delle metriche)
+# Settimane escluse poiche' non hanno ancora previsioni (per il calcolo delle metriche)
 SETTIMANE_ESCLUSE = 12
 
-#creazione dei dati sintetici
+
+# Creazione dei dati sintetici
 def genera_dati(variabilita=1.0, pendenza_trend=8, ampiezza_stag=250, settimane=156):
     # seed fisso: stessi parametri -> stessi dati (riproducibilita')
     np.random.seed(42)
@@ -56,8 +57,8 @@ def genera_dati(variabilita=1.0, pendenza_trend=8, ampiezza_stag=250, settimane=
 
 
 # Media mobile semplice
-# La lista restituita ha un elemento in piu' della serie--> l'ultimo valore
-# previsione per la settimana successiva all'ultima osservata.
+# La lista restituita ha un elemento in piu' della serie --> l'ultimo valore
+# e' la previsione per la settimana successiva all'ultima osservata.
 def media_mobile(serie, n):
     valori = list(serie)
     previsioni = [np.nan] * (len(valori) + 1)
@@ -71,7 +72,7 @@ def media_mobile(serie, n):
 
 # Attenuazione esponenziale semplice (SES):
 # previsione(t) = alpha * domanda(t-1) + (1 - alpha) * previsione(t-1)
-# valore iniziale-> domanda osservata.
+# valore iniziale -> prima domanda osservata.
 def attenuazione_esponenziale(serie, alpha):
     valori = list(serie)
     previsioni = [np.nan] * (len(valori) + 1)
@@ -94,16 +95,15 @@ def calcola_metriche(reale, previsto):
 
     mae = np.mean(np.abs(errori))
     rmse = np.sqrt(np.mean(errori ** 2))
-    # Il MAPE non si usa
-    # con l'articolo erratico la domanda vale spesso 0
-    # divisione per zero lo rende privo di significato.
+    # Il MAPE non si usa: con l'articolo erratico la domanda vale spesso 0
+    # e la divisione per zero lo rende privo di significato.
     # Rapporto il MAE alla domanda media (errore % sulla domanda media).
     mae_perc = mae / np.mean(y_true) * 100
 
     return mae, rmse, mae_perc
 
 
-# Criterio di scelta--> il metodo con RMSE piu' basso -->quello che richiede meno scorta di sicurezza.
+# Criterio di scelta --> il metodo con RMSE piu' basso --> quello che richiede meno scorta di sicurezza.
 def scegli_metodo(rmse_sma, rmse_ses):
     if rmse_ses < rmse_sma:
         return "SES"
@@ -114,43 +114,59 @@ def scegli_metodo(rmse_sma, rmse_ses):
 def dimensiona_scorte(serie, tipo, previsione, rmse, lead_time_settimane=2,
                       livello_servizio=0.95, intervallo_riordino=2,
                       margine_capacita=0.10):
-    # previsione = domanda settimanale prevista
-    # rmse = errore del metodo scelto
-
     # z esatto della normale standard (modulo statistics)
     z = NormalDist().inv_cdf(livello_servizio)
 
-    # Pipeline Stock
+    # 1. Pipeline Stock (merce in transito, non a magazzino)
     pipeline = previsione * lead_time_settimane
 
-    # Safety Stock
+    # 2. Safety Stock (margine fisso a magazzino)
     safety = z * rmse * np.sqrt(lead_time_settimane)
 
-    # Cycle Stock
-    # Q = previsione * intervallo
+    # 3. Cycle Stock (giacenza media di lotto a magazzino)
     lotto = previsione * intervallo_riordino
     cycle = lotto / 2
 
-    # Anticipation Stock: 
-    # Per i picchi casuali (articolo erratico) serve la scorta di sicurezza.
-    anticipation = 0
+    # 4. Anticipation Stock Media e andamento settimanale (gennaio -> dicembre)
+    anticipation_media = 0
+    anticipation_settimanale = [0] * 52
+    profilo_domanda = [0] * 52
+    capacita_sett = 0
+
     if tipo == "Stagionale":
         valori = np.array(serie)
-        # profilo stagionale: media di ogni settimana dell'anno sui 3 anni
-        profilo = []
-        for settimana in range(52):
-            profilo.append(np.mean(valori[settimana::52]))
-        capacita = np.mean(profilo) * (1 + margine_capacita)
-        for domanda in profilo:
-            if domanda > capacita:
-                anticipation += domanda - capacita
+        profilo_domanda = [np.mean(valori[s::52]) for s in range(52)]
+        capacita_sett = np.mean(profilo_domanda) * (1 + margine_capacita)
+        fabbisogno = sum(max(0, d - capacita_sett) for d in profilo_domanda)
+
+        # Individuo la prima settimana subito dopo il picco (scorta = 0)
+        in_picco = [d > capacita_sett for d in profilo_domanda]
+        start = next((s for s in range(52) if in_picco[(s - 1) % 52] and not in_picco[s]), 0)
+
+        livello = 0
+        for i in range(52):
+            sett = (start + i) % 52
+            d = profilo_domanda[sett]
+            if d < capacita_sett:
+                livello += min(capacita_sett - d, fabbisogno - livello)
+            else:
+                livello = max(0, livello - (d - capacita_sett))
+            anticipation_settimanale[sett] = round(livello, 1)
+
+        anticipation_media = np.mean(anticipation_settimanale)
+
+    # Giacenza Fisica Media = sole componenti presenti fisicamente a magazzino
+    giacenza_fisica_media = cycle + safety + anticipation_media
 
     return {
         "Pipeline Stock": round(pipeline, 1),
         "Safety Stock": round(safety, 1),
         "Cycle Stock": round(cycle, 1),
-        "Anticipation Stock": round(anticipation, 1),
-        "Scorta Totale": round(pipeline + safety + cycle + anticipation, 1),
+        "Anticipation Stock Media": round(anticipation_media, 1),
+        "Giacenza Fisica Media": round(giacenza_fisica_media, 1),
+        "Anticipation Settimanale": anticipation_settimanale,
+        "Profilo Stagionale": [round(d, 1) for d in profilo_domanda],
+        "Capacita Settimanale": round(capacita_sett, 1),
     }
 
 
@@ -173,4 +189,4 @@ if __name__ == "__main__":
         print(f"\n{nome}")
         print(f"  SMA -> MAE: {mae_sma:.1f} | RMSE: {rmse_sma:.1f} | MAE%: {perc_sma:.1f}")
         print(f"  SES -> MAE: {mae_ses:.1f} | RMSE: {rmse_ses:.1f} | MAE%: {perc_ses:.1f}")
-        print(f"  Metodo scelto: {metodo} - Scorta totale: {scorte['Scorta Totale']} {UNITA}")
+        print(f"  Metodo scelto: {metodo} - Giacenza fisica media: {scorte['Giacenza Fisica Media']} {UNITA} | Pipeline: {scorte['Pipeline Stock']} {UNITA}")
