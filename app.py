@@ -18,7 +18,7 @@ def carica_dati(variabilita, pendenza_trend, ampiezza_stag):
 # Esegue previsioni, metriche, scelta del metodo e scorte per un articolo.
 # Restituisce un dizionario con tutti i risultati.
 def analizza_articolo(serie, tipo, finestra_sma, alpha_ses, lead_time,
-                      servizio, intervallo, margine):
+                      servizio, intervallo, margine, variabilita):
     sma, ses = calcola_previsioni(serie, finestra_sma, alpha_ses)
     mae_sma, rmse_sma, perc_sma = calcola_metriche(serie, sma)
     mae_ses, rmse_ses, perc_ses = calcola_metriche(serie, ses)
@@ -33,7 +33,7 @@ def analizza_articolo(serie, tipo, finestra_sma, alpha_ses, lead_time,
         rmse = rmse_ses
 
     scorte = dimensiona_scorte(serie, tipo, previsione, rmse, lead_time,
-                               servizio, intervallo, margine)
+                               servizio, intervallo, margine, variabilita)
 
     return {
         "sma": sma, "ses": ses,
@@ -77,13 +77,13 @@ margine = st.sidebar.slider("Capacità produttiva oltre la domanda media (%)", 0
 df = carica_dati(variabilita, pendenza_trend, ampiezza_stag)
 serie = df[articolo_scelto]
 ris = analizza_articolo(serie, tipo, finestra_sma, alpha_ses, lead_time,
-                        servizio, intervallo, margine)
+                        servizio, intervallo, margine, variabilita)
 
 # stesso articolo con i parametri dello scenario base, per il confronto
 df_base = carica_dati(BASE["variabilita"], BASE["pendenza_trend"], BASE["ampiezza_stag"])
 ris_base = analizza_articolo(df_base[articolo_scelto], tipo, BASE["finestra_sma"],
                              BASE["alpha_ses"], BASE["lead_time"], BASE["servizio"],
-                             BASE["intervallo"], BASE["margine"])
+                             BASE["intervallo"], BASE["margine"], BASE["variabilita"])
 
 st.title("Previsione della domanda e pianificazione delle scorte")
 st.caption("Project work - dati settimanali generati per quattro articoli ispirati alla gamma Barilla. Unità di misura: " + UNITA + ".")
@@ -151,10 +151,23 @@ with tab2:
 
     # Riga 2: dettaglio delle tre componenti fisiche a magazzino
     c1, c2, c3 = st.columns(3)
-    c1.metric("Sicurezza (Safety)", f"{scorte['Safety Stock']:.0f}")
+    delta_safety = (
+        f"+{scorte['Extra Safety Ritardo']:.0f} da ritardo previsione"
+        if scorte["Extra Safety Ritardo"] is not None
+        else None
+    )
+    c1.metric("Sicurezza (Safety)", f"{scorte['Safety Stock']:.0f}", delta=delta_safety, delta_color="inverse")
     c2.metric("Ciclica (Cycle)", f"{scorte['Cycle Stock']:.0f}")
     c3.metric("Anticipata Media", f"{scorte['Anticipation Stock Media']:.0f}")
     st.caption("Valori in " + UNITA + ".")
+
+    if scorte["Safety Solo Rumore"] is not None:
+        st.info(
+            f"**Effetto del ritardo (lag) del metodo {ris['metodo']}:** su **{scorte['Safety Stock']:.0f} {UNITA}** "
+            f"di scorta di sicurezza, circa **{scorte['Safety Solo Rumore']:.0f} {UNITA}** coprono il rumore casuale "
+            f"della domanda, mentre **{scorte['Extra Safety Ritardo']:.0f} {UNITA}** sono un sovrapprezzo dovuto al ritardo "
+            f"sistematico della previsione (che non si riduce nemmeno in presenza di scorta anticipata)."
+        )
 
     # Grafico a barre delle componenti (mantenendo la distinzione)
     componenti = ["Safety Stock", "Cycle Stock", "Anticipation Stock Media", "Pipeline Stock"]
@@ -212,7 +225,7 @@ with tab3:
     righe = []
     for nome in ARTICOLI:
         r = analizza_articolo(df[nome], ARTICOLI[nome], finestra_sma, alpha_ses,
-                              lead_time, servizio, intervallo, margine)
+                              lead_time, servizio, intervallo, margine, variabilita)
         righe.append({
             "Articolo": nome,
             "RMSE SMA": round(r["metriche_sma"][1], 1),

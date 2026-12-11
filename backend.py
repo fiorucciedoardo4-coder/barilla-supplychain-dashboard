@@ -113,15 +113,24 @@ def scegli_metodo(rmse_sma, rmse_ses):
 
 def dimensiona_scorte(serie, tipo, previsione, rmse, lead_time_settimane=2,
                       livello_servizio=0.95, intervallo_riordino=2,
-                      margine_capacita=0.10):
+                      margine_capacita=0.10, variabilita=1.0):
     # z esatto della normale standard (modulo statistics)
     z = NormalDist().inv_cdf(livello_servizio)
 
     # 1. Pipeline Stock (merce in transito, non a magazzino)
     pipeline = previsione * lead_time_settimane
 
-    # 2. Safety Stock (margine fisso a magazzino)
+    # 2. Safety Stock reale (include rumore + eventuale ritardo sistematico del metodo)
     safety = z * rmse * np.sqrt(lead_time_settimane)
+
+    # Quota teorica dovuta al solo rumore casuale vs extra dovuto al ritardo (lag)
+    sigma_rumore = {"Stazionario": 60, "Trend": 25, "Stagionale": 30}.get(tipo)
+    if sigma_rumore is not None:
+        safety_solo_rumore = z * (sigma_rumore * variabilita) * np.sqrt(lead_time_settimane)
+        extra_safety_ritardo = max(0.0, safety - safety_solo_rumore)
+    else:
+        safety_solo_rumore = None
+        extra_safety_ritardo = None
 
     # 3. Cycle Stock (giacenza media di lotto a magazzino)
     lotto = previsione * intervallo_riordino
@@ -161,6 +170,8 @@ def dimensiona_scorte(serie, tipo, previsione, rmse, lead_time_settimane=2,
     return {
         "Pipeline Stock": round(pipeline, 1),
         "Safety Stock": round(safety, 1),
+        "Safety Solo Rumore": round(safety_solo_rumore, 1) if safety_solo_rumore is not None else None,
+        "Extra Safety Ritardo": round(extra_safety_ritardo, 1) if extra_safety_ritardo is not None else None,
         "Cycle Stock": round(cycle, 1),
         "Anticipation Stock Media": round(anticipation_media, 1),
         "Giacenza Fisica Media": round(giacenza_fisica_media, 1),
